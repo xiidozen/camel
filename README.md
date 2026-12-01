@@ -31,10 +31,10 @@
 >
 > | Language | Lines | Share of lines | Files |
 > |---|---:|---:|---:|
-> | Rust | 118,968 | 3.1% | 386 |
-> | Java | 3,666,762 | 96.9% | 26,937 |
+> | Rust | 119,425 | 3.2% | 387 |
+> | Java | 3,662,233 | 96.8% | 26,861 |
 >
-> Last updated: 2026-11-13. The Java lines include generated code and the Java tests not
+> Last updated: 2026-12-01. The Java lines include generated code and the Java tests not
 > ported yet (ported Java code and tests are removed as they are ported).
 <!-- rust-port-stats:end -->
 

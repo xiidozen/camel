@@ -6,6 +6,7 @@ mod support;
 
 mod aggregator;
 mod async_endpoint_eip_test;
+mod async_endpoint_error_test;
 mod async_endpoint_misc_test;
 mod async_endpoint_more_test;
 mod async_endpoint_test;
