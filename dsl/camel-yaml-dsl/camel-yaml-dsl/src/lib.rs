@@ -1226,6 +1226,9 @@ impl YamlRoutes {
                     if let Some(o) = n.number::<i32>("startupOrder")? {
                         def.startup_order = Some(o);
                     }
+                    if let Some(d) = n.text("delayer") {
+                        def.delayer = Some(d);
+                    }
                     if let Some(eh) = n.get("errorHandler") {
                         def.error_handler = Some(error_handler(eh)?);
                     }

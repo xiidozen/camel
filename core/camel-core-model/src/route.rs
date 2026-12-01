@@ -49,6 +49,9 @@ pub struct RouteDefinition {
     pub builder_intercept_send_to_endpoints: Vec<InterceptSendToEndpointDefinition>,
     /// The policies of the route (Java `routePolicy` and `routePolicyRef`).
     pub route_policies: Vec<RoutePolicyRef>,
+    /// The delay in millis at every step of the route (supports property placeholders; `0`
+    /// disables the delayer of the context), `None` for the delayer of the context.
+    pub delayer: Option<String>,
 }
 
 /// A policy of a route: the policy, or the name of a policy bean of the registry.
@@ -91,6 +94,7 @@ impl RouteDefinition {
             builder_intercept_froms: Vec::new(),
             builder_intercept_send_to_endpoints: Vec::new(),
             route_policies: Vec::new(),
+            delayer: None,
         }
     }
 }

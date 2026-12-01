@@ -14,6 +14,7 @@
 
 pub mod aggregate;
 pub mod annotation_factory;
+pub mod channel;
 pub mod choice;
 pub mod claim_check;
 pub mod data_format;

@@ -286,6 +286,8 @@ pub struct RouteReifier<'a> {
     route_id: &'a str,
     error_handler: Option<Arc<ErrorHandlerConfig>>,
     intercepts: Interception,
+    /// The delay at every step (Java `DelayerAdvice`), `None` or `0` for none.
+    delayer: Option<u64>,
 }
 
 /// The interceptors applied to the steps of a route (`intercept` and
@@ -305,6 +307,7 @@ impl<'a> RouteReifier<'a> {
             route_id,
             error_handler: None,
             intercepts: Interception::default(),
+            delayer: None,
         }
     }
 
@@ -320,6 +323,7 @@ impl<'a> RouteReifier<'a> {
             route_id,
             error_handler,
             intercepts: Interception::default(),
+            delayer: None,
         }
     }
 
@@ -331,6 +335,7 @@ impl<'a> RouteReifier<'a> {
             route_id: self.route_id,
             error_handler: None,
             intercepts: self.intercepts.clone(),
+            delayer: self.delayer,
         }
     }
 
@@ -355,13 +360,17 @@ impl<'a> RouteReifier<'a> {
         }
         // a doTry handles its errors itself: neither it nor its blocks are wrapped in the error
         // handler (Java shouldWrapInErrorHandler)
-        if matches!(def.eip, Eip::DoTry { .. }) {
-            return Ok(p);
+        if !matches!(def.eip, Eip::DoTry { .. }) {
+            if let Some(config) = &self.error_handler {
+                p = Arc::new(RedeliveryErrorHandler::new(p, config.clone()));
+            }
         }
-        Ok(match &self.error_handler {
-            Some(config) => Arc::new(RedeliveryErrorHandler::new(p, config.clone())),
-            None => p,
-        })
+        // the delayer advice of the channel, before the error handler (redeliveries are not
+        // delayed by it)
+        if let Some(delay) = self.delayer.filter(|d| *d > 0) {
+            p = Arc::new(camel_core_processor::channel::DelayerAdvice::new(delay, p));
+        }
+        Ok(p)
     }
 
     /// Records the step in the message history when its node matches the node pattern of the
@@ -1222,6 +1231,24 @@ fn set_aside_file_functions(text: &str) -> (String, Vec<String>) {
     (out, kept)
 }
 
+/// The delayer of the route (Java `RouteReifier` and `DefaultRoute.getDelayer`): the delayer
+/// of the route definition (a duration in millis, or with a unit such as `2s`, after the
+/// property placeholders are resolved), else the delayer of the context.
+fn route_delayer(
+    context: &Arc<dyn CamelContext>,
+    def: &RouteDefinition,
+) -> CamelResult<Option<u64>> {
+    match &def.delayer {
+        Some(text) => {
+            let text = resolve_placeholders(context, text)?;
+            let millis = camel_util::time_utils::to_milli_seconds(&text)
+                .map_err(CamelError::illegal_argument)?;
+            Ok(Some(u64::try_from(millis).unwrap_or(0)))
+        }
+        None => Ok(context.delayer()),
+    }
+}
+
 /// Creates the processor of the route: resolves the endpoints and expressions of all steps.
 ///
 /// # Errors
@@ -1243,6 +1270,16 @@ pub fn reify_route(
         )
     })?;
     let mut reifier = RouteReifier::with_error_handler(context, route_id, error_handler);
+    reifier.delayer = route_delayer(context, def).map_err(|e| {
+        let mut route = def.clone();
+        route.id = Some(route_id.to_string());
+        CamelError::failed_to_create_route(
+            route_id,
+            def.source_location.as_deref(),
+            &route.to_string(),
+            e,
+        )
+    })?;
     let failed = |e: CamelError| {
         let mut route = def.clone();
         route.id = Some(route_id.to_string());

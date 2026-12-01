@@ -1816,6 +1816,27 @@ impl RouteDsl {
         self
     }
 
+    /// Enable delayer for this route: the delay in millis at every step (Java
+    /// `delayer(long)`).
+    pub fn delayer(mut self, delay: u64) -> Self {
+        self.def.delayer = Some(delay.to_string());
+        self
+    }
+
+    /// Enable delayer for this route: the delay in millis at every step, supports property
+    /// placeholders (Java `delayer(String)`).
+    pub fn delayer_text(mut self, delay: &str) -> Self {
+        self.def.delayer = Some(delay.to_string());
+        self
+    }
+
+    /// Disable delayer for this route.
+    #[deprecated(since = "4.6.0", note = "use `delayer(0)`")]
+    pub fn no_delayer(mut self) -> Self {
+        self.def.delayer = Some("0".to_string());
+        self
+    }
+
     /// Adds a policy to the route (Java `.routePolicy(policy)`).
     pub fn route_policy(mut self, policy: camel_api::spi::route_policy::SharedRoutePolicy) -> Self {
         self.def

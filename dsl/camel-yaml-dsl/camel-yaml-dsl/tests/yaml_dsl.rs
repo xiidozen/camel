@@ -461,3 +461,28 @@ async fn threads() {
         .unwrap();
     MockEndpoint::assert_is_satisfied_all(context.endpoints()).await;
 }
+
+#[tokio::test]
+async fn route_delayer() {
+    let context = start(
+        r#"
+- route:
+    id: slow
+    delayer: "30"
+    from:
+      uri: "direct:route"
+      steps:
+        - to: "mock:a"
+        - to: "mock:b"
+"#,
+    )
+    .await;
+    let watch = std::time::Instant::now();
+    context
+        .create_producer_template()
+        .send_body("direct:route", "a")
+        .await
+        .unwrap();
+    // each of the two steps is delayed
+    assert!(watch.elapsed() >= std::time::Duration::from_millis(60));
+}

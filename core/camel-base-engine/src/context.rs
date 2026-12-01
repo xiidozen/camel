@@ -58,6 +58,7 @@ pub struct DefaultCamelContext {
     log_listeners: RwLock<Vec<Arc<dyn LogListener>>>,
     global_options: RwLock<HashMap<String, String>>,
     message_history: AtomicBool,
+    delayer: RwLock<Option<u64>>,
     use_breadcrumb: AtomicBool,
     plugins: RwLock<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
     properties: Arc<DefaultPropertiesComponent>,
@@ -98,6 +99,7 @@ impl DefaultCamelContext {
             log_listeners: RwLock::new(Vec::new()),
             global_options: RwLock::new(HashMap::new()),
             message_history: AtomicBool::new(false),
+            delayer: RwLock::new(None),
             use_breadcrumb: AtomicBool::new(false),
             plugins: RwLock::new(HashMap::new()),
             properties: {
@@ -194,6 +196,14 @@ impl DefaultCamelContext {
     /// Sets whether message history is enabled.
     pub fn set_message_history(&self, enabled: bool) {
         self.message_history.store(enabled, Ordering::Relaxed);
+    }
+
+    /// Sets a delay value in millis that a message is delayed at every step it takes in the
+    /// route path, slowing the process down to better observe what is occurring (Java
+    /// `setDelayer`). Is disabled by default (`None`). Applies to the routes created after it
+    /// is set.
+    pub fn set_delayer(&self, delay: Option<u64>) {
+        *self.delayer.write().unwrap() = delay;
     }
 
     /// Sets whether the exchanges get a `breadcrumbId` header (Java `setUseBreadcrumb`).
@@ -862,6 +872,10 @@ impl CamelContext for DefaultCamelContext {
 
     fn is_message_history(&self) -> bool {
         self.message_history.load(Ordering::Relaxed)
+    }
+
+    fn delayer(&self) -> Option<u64> {
+        *self.delayer.read().unwrap()
     }
 
     fn is_use_breadcrumb(&self) -> bool {
