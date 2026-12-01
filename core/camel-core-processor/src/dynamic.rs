@@ -7,9 +7,10 @@ use camel_api::endpoint::SharedProducer;
 use camel_api::enums::ExchangePattern;
 use camel_api::error::{CamelError, CamelResult, ErrorKind};
 use camel_api::exchange::Exchange;
-use camel_api::exchange_constants::TO_ENDPOINT;
+use camel_api::exchange_constants::{EVALUATE_EXPRESSION_RESULT, TO_ENDPOINT};
 use camel_api::processor::{
-    BoxFuture, Processor, SharedAggregationStrategy, SharedExpression, SharedProcessor,
+    BoxFuture, ErrorHandlerWrapper, Processor, SharedAggregationStrategy, SharedExpression,
+    SharedProcessor,
 };
 use camel_api::spi::event::{notify, CamelEvent};
 use camel_support::exchange_helper::create_correlated_copy;
@@ -225,7 +226,7 @@ pub struct RecipientListProcessor {
     config: MulticastConfig,
     ignore_invalid_endpoints: bool,
     cache: Arc<ProducerCache>,
-    error_handler: Option<Arc<crate::errorhandler::ErrorHandlerConfig>>,
+    error_handler: Option<ErrorHandlerWrapper>,
 }
 
 impl RecipientListProcessor {
@@ -250,11 +251,13 @@ impl RecipientListProcessor {
     /// Sends each copy through the error handler (Java `RecipientListProcessor`
     /// `createErrorHandler`: the error handler of the route handles the failures of each
     /// recipient).
-    pub fn with_error_handler(
-        mut self,
-        config: Arc<crate::errorhandler::ErrorHandlerConfig>,
-    ) -> Self {
-        self.error_handler = Some(config);
+    pub fn with_error_handler(self, config: Arc<crate::errorhandler::ErrorHandlerConfig>) -> Self {
+        self.with_error_handler_wrapper(crate::errorhandler::error_handler_wrapper(config))
+    }
+
+    /// Sends each copy through the error handler of the wrapper (Java `ErrorHandlerAware`).
+    pub fn with_error_handler_wrapper(mut self, wrapper: ErrorHandlerWrapper) -> Self {
+        self.error_handler = Some(wrapper);
         self
     }
 
@@ -276,12 +279,17 @@ impl Processor for RecipientListProcessor {
 
     fn process<'a>(&'a self, exchange: &'a mut Exchange) -> BoxFuture<'a, CamelResult<()>> {
         Box::pin(async move {
-            let value = match self.expression.evaluate_mut(exchange) {
-                Ok(v) => v,
-                Err(e) => {
-                    exchange.set_exception(Some(e));
-                    return Ok(());
-                }
+            // use the evaluate expression result if exists (set by the bean processor of a
+            // @RecipientList method), else evaluate the expression
+            let value = match exchange.remove_property(EVALUATE_EXPRESSION_RESULT) {
+                Some(v) => v,
+                None => match self.expression.evaluate_mut(exchange) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        exchange.set_exception(Some(e));
+                        return Ok(());
+                    }
+                },
             };
             let items = if self.delimiter.eq_ignore_ascii_case(IGNORE_DELIMITER_MARKER) {
                 vec![value]
@@ -294,12 +302,7 @@ impl Processor for RecipientListProcessor {
                     Ok(target) => {
                         let send: SharedProcessor = Arc::new(SendToTarget(target));
                         targets.push(match &self.error_handler {
-                            Some(config) => {
-                                Arc::new(crate::errorhandler::RedeliveryErrorHandler::new(
-                                    send,
-                                    config.clone(),
-                                ))
-                            }
+                            Some(wrap) => wrap(send),
                             None => send,
                         });
                     }

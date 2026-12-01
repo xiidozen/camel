@@ -9,10 +9,12 @@ use crate::{continue_processing, prepare_out_to_in, process_and_capture};
 use camel_api::convert::FromValue;
 use camel_api::error::{CamelError, CamelResult, ErrorKind};
 use camel_api::exchange::Exchange;
-use camel_api::exchange_constants::{LOOP_INDEX, LOOP_SIZE, SLIP_ENDPOINT, STEP_ID};
+use camel_api::exchange_constants::{
+    EVALUATE_EXPRESSION_RESULT, LOOP_INDEX, LOOP_SIZE, SLIP_ENDPOINT, STEP_ID,
+};
 use camel_api::processor::{
-    start_processors, stop_processors, BoxFuture, Processor, SharedExpression, SharedPredicate,
-    SharedProcessor,
+    expression_of, start_processors, stop_processors, BoxFuture, ConstantExpression,
+    ErrorHandlerWrapper, Processor, SharedExpression, SharedPredicate, SharedProcessor,
 };
 use camel_support::exchange_helper::copy_results;
 use camel_util::value::Value;
@@ -145,7 +147,7 @@ pub struct RoutingSlipProcessor {
     ignore_invalid_endpoints: bool,
     dynamic: bool,
     cache: Arc<ProducerCache>,
-    error_handler: Option<Arc<crate::errorhandler::ErrorHandlerConfig>>,
+    error_handler: Option<ErrorHandlerWrapper>,
 }
 
 impl RoutingSlipProcessor {
@@ -163,11 +165,14 @@ impl RoutingSlipProcessor {
 
     /// Each endpoint is sent to through the error handler (Java `RoutingSlip.createErrorHandler`):
     /// a failed endpoint is redelivered, not the whole slip.
-    pub fn with_error_handler(
-        mut self,
-        config: Arc<crate::errorhandler::ErrorHandlerConfig>,
-    ) -> Self {
-        self.error_handler = Some(config);
+    pub fn with_error_handler(self, config: Arc<crate::errorhandler::ErrorHandlerConfig>) -> Self {
+        self.with_error_handler_wrapper(crate::errorhandler::error_handler_wrapper(config))
+    }
+
+    /// Each endpoint is sent to through the error handler of the wrapper (Java
+    /// `ErrorHandlerAware`).
+    pub fn with_error_handler_wrapper(mut self, wrapper: ErrorHandlerWrapper) -> Self {
+        self.error_handler = Some(wrapper);
         self
     }
 
@@ -184,8 +189,12 @@ impl RoutingSlipProcessor {
         self
     }
 
-    fn slip(&self, exchange: &mut Exchange) -> CamelResult<Vec<String>> {
-        let value = self.expression.evaluate_mut(exchange)?;
+    fn slip(
+        &self,
+        expression: &SharedExpression,
+        exchange: &mut Exchange,
+    ) -> CamelResult<Vec<String>> {
+        let value = expression.evaluate_mut(exchange)?;
         Ok(split_items(value, &self.delimiter)
             .iter()
             .filter_map(recipient)
@@ -198,10 +207,9 @@ impl RoutingSlipProcessor {
             Ok(target) => {
                 exchange.set_property(SLIP_ENDPOINT, target.uri());
                 match &self.error_handler {
-                    Some(config) => {
+                    Some(wrap) => {
                         let send: SharedProcessor = Arc::new(crate::dynamic::SendToTarget(target));
-                        let p =
-                            crate::errorhandler::RedeliveryErrorHandler::new(send, config.clone());
+                        let p = wrap(send);
                         if let Err(e) = p.process(exchange).await {
                             exchange.set_exception(Some(e));
                         }
@@ -223,8 +231,14 @@ impl RoutingSlipProcessor {
 
     async fn run(&self, exchange: &mut Exchange) -> CamelResult<()> {
         exchange.remove_property(SLIP_ENDPOINT);
+        // use the evaluate expression result if exists (set by the bean processor of an
+        // annotated method: the slip, or the expression calling the method again)
+        let expression = match exchange.remove_property(EVALUATE_EXPRESSION_RESULT) {
+            Some(v) => expression_of(&v).unwrap_or_else(|| Arc::new(ConstantExpression(v))),
+            None => self.expression.clone(),
+        };
         if !self.dynamic {
-            let slip = match self.slip(exchange) {
+            let slip = match self.slip(&expression, exchange) {
                 Ok(s) => s,
                 Err(e) => {
                     exchange.set_exception(Some(e));
@@ -240,7 +254,7 @@ impl RoutingSlipProcessor {
             return Ok(());
         }
         loop {
-            let slip = match self.slip(exchange) {
+            let slip = match self.slip(&expression, exchange) {
                 Ok(s) => s,
                 Err(e) => {
                     exchange.set_exception(Some(e));

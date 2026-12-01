@@ -1,6 +1,7 @@
 //! A bean made of closures, one per method: the Rust equivalent of a Java class with public
 //! methods for the bean binding.
 
+use camel_api::annotations::EipAnnotation;
 use camel_api::bean_binding::{method_not_found, shared_bean_value, BeanInvocation, ExchangeBean};
 use camel_api::error::CamelResult;
 use camel_util::value::Value;
@@ -15,6 +16,7 @@ type MethodFn = Arc<dyn Fn(&mut BeanInvocation<'_>) -> CamelResult<Value> + Send
 struct Method {
     f: MethodFn,
     void: bool,
+    annotation: Option<EipAnnotation>,
 }
 
 /// A bean made of closures, one per method.
@@ -68,6 +70,7 @@ impl MethodBean {
             Method {
                 f: Arc::new(f),
                 void: false,
+                annotation: None,
             },
         );
         self
@@ -84,8 +87,38 @@ impl MethodBean {
             Method {
                 f: Arc::new(move |inv| f(inv).map(|_| Value::Null)),
                 void: true,
+                annotation: None,
             },
         );
+        self
+    }
+
+    /// Annotates the method (added before) with an EIP (Java `@RecipientList`, `@RoutingSlip`
+    /// or `@DynamicRouter` on the method): the bean EIP and component route the exchange to
+    /// the endpoints the method returns.
+    ///
+    /// # Panics
+    ///
+    /// If the bean has no such method.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use camel_api::annotations::{EipAnnotation, RoutingSlip};
+    /// use camel_api::bean_binding::ExchangeBean;
+    /// use camel_bean::MethodBean;
+    /// use camel_util::value::Value;
+    ///
+    /// let bean = MethodBean::new("MyRoutingSlipBean")
+    ///     .method("doSomething", |_| Ok(Value::from("mock:foo,mock:result")))
+    ///     .annotate("doSomething", EipAnnotation::RoutingSlip(RoutingSlip::default()));
+    /// assert!(bean.eip_annotation("doSomething").is_some());
+    /// ```
+    pub fn annotate(mut self, method: &str, annotation: EipAnnotation) -> Self {
+        match self.methods.get_mut(method) {
+            Some(m) => m.annotation = Some(annotation),
+            None => panic!("no method {method} on the bean {}", self.bean_type),
+        }
         self
     }
 
@@ -119,6 +152,10 @@ impl ExchangeBean for MethodBean {
 
     fn is_void(&self, method: &str) -> bool {
         self.methods.get(method).is_some_and(|m| m.void)
+    }
+
+    fn eip_annotation(&self, method: &str) -> Option<EipAnnotation> {
+        self.methods.get(method).and_then(|m| m.annotation.clone())
     }
 
     fn invoke(&self, invocation: &mut BeanInvocation<'_>) -> CamelResult<Value> {

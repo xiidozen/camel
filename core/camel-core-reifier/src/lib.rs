@@ -1116,7 +1116,13 @@ impl<'a> RouteReifier<'a> {
                         "Cannot create the bean processor: the context has no BeanProcessorFactory plugin (add the camel-bean crate, as camel_core::default_context() does)",
                     )
                 })?;
-                factory.create_bean_processor(self.context, bean, method.as_deref())?
+                // the error handler of the route for the EIP of an annotated method (Java
+                // DefaultChannel sets it on the ErrorHandlerAware bean processor)
+                let wrapper = self
+                    .error_handler
+                    .clone()
+                    .map(camel_core_processor::errorhandler::error_handler_wrapper);
+                factory.create_bean_processor(self.context, bean, method.as_deref(), wrapper)?
             }
             Eip::DoTry {
                 steps,

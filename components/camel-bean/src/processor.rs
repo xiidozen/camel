@@ -2,20 +2,28 @@
 //! `AbstractBeanProcessor`), used by the bean EIP and the bean component.
 //!
 //! The result of the method becomes the message body, unless the method returns no value
-//! ([`ExchangeBean::is_void`](camel_api::bean_binding::ExchangeBean::is_void)). A
+//! ([`ExchangeBean::is_void`]). A
 //! [`SharedProcessor`] bound as the bean (see [`processor_value`]) is called as is (Java uses a
 //! bean that is a `Processor` directly).
 
+use camel_api::annotations::EipAnnotation;
 use camel_api::bean_binding::{
     exchange_bean, method_not_found, BeanInvocation, BeanProcessorFactory, BeanReference,
+    ExchangeBean,
 };
-use camel_api::context::CamelContext;
+use camel_api::context::{context_plugin, CamelContext};
 use camel_api::error::{CamelError, CamelResult};
 use camel_api::exchange::Exchange;
-use camel_api::processor::{BoxFuture, Processor, SharedProcessor};
+use camel_api::exchange_constants::EVALUATE_EXPRESSION_RESULT;
+use camel_api::processor::{
+    expression_value, stop_processors, BoxFuture, ErrorHandlerWrapper, Expression, Processor,
+    SharedProcessor,
+};
+use camel_api::spi::annotation_based_processor_factory::AnnotationBasedProcessorFactory;
 use camel_core_languages::simple::ognl::{argument, invoke_ognl, method_and_args};
 use camel_util::value::{ObjectRef, Value};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 /// The processor as a value, to bind it in the registry and call it with the bean EIP or
 /// component.
@@ -46,6 +54,8 @@ pub fn processor_value(processor: SharedProcessor) -> Value {
 pub struct BeanProcessor {
     bean: BeanReference,
     method: Option<String>,
+    error_handler: Option<ErrorHandlerWrapper>,
+    eip_processors: Mutex<HashMap<String, SharedProcessor>>,
 }
 
 impl BeanProcessor {
@@ -55,7 +65,16 @@ impl BeanProcessor {
         BeanProcessor {
             bean,
             method: method.map(str::to_string),
+            error_handler: None,
+            eip_processors: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The error handler of the route, used by the EIP of an annotated method to send to each
+    /// endpoint (Java `ErrorHandlerAware`).
+    pub fn with_error_handler(mut self, error_handler: Option<ErrorHandlerWrapper>) -> Self {
+        self.error_handler = error_handler;
+        self
     }
 
     /// The bean.
@@ -114,23 +133,13 @@ fn no_method_invocation(bean: &Value, methods: &[String]) -> CamelError {
     ))
 }
 
-/// Calls the method of the bean with the exchange: the result, `None` for a method without
-/// result.
-///
-/// # Errors
-///
-/// A missing method, or the error of the method.
-pub fn invoke_bean(
+/// The method to call and its explicit parameters (evaluated on the exchange).
+fn resolve_method(
     bean: &Value,
+    b: &dyn ExchangeBean,
     method: Option<&str>,
     exchange: &mut Exchange,
-) -> CamelResult<Option<Value>> {
-    let Some(b) = exchange_bean(bean) else {
-        return match method {
-            Some(m) => invoke_ognl(bean, m, exchange).map(Some),
-            None => Err(no_method_invocation(bean, &[])),
-        };
-    };
+) -> CamelResult<(String, Option<Vec<Value>>)> {
     let (name, args) = match method {
         None => match b.method_names().as_slice() {
             [only] => (only.clone(), None),
@@ -154,9 +163,128 @@ pub fn invoke_bean(
     if !b.has_method(&name) {
         return Err(method_not_found(&bean.to_string(), b.bean_type(), &name));
     }
-    let void = b.is_void(&name);
-    let result = b.invoke(&mut BeanInvocation::new(exchange, &name, args))?;
+    Ok((name, args))
+}
+
+/// Calls the method of the bean with the exchange: the result, `None` for a method without
+/// result.
+///
+/// # Errors
+///
+/// A missing method, or the error of the method.
+pub fn invoke_bean(
+    bean: &Value,
+    method: Option<&str>,
+    exchange: &mut Exchange,
+) -> CamelResult<Option<Value>> {
+    let Some(b) = exchange_bean(bean) else {
+        return match method {
+            Some(m) => invoke_ognl(bean, m, exchange).map(Some),
+            None => Err(no_method_invocation(bean, &[])),
+        };
+    };
+    let (name, args) = resolve_method(bean, b.as_ref(), method, exchange)?;
+    invoke_resolved(b.as_ref(), &name, args, exchange)
+}
+
+fn invoke_resolved(
+    b: &dyn ExchangeBean,
+    name: &str,
+    args: Option<Vec<Value>>,
+    exchange: &mut Exchange,
+) -> CamelResult<Option<Value>> {
+    let void = b.is_void(name);
+    let result = b.invoke(&mut BeanInvocation::new(exchange, name, args))?;
     Ok(if void { None } else { Some(result) })
+}
+
+/// The expression of a `@DynamicRouter` method (Java `MethodInfo.DynamicRouterExpression`):
+/// calls the method on each evaluation, as the parameters can have changed since the last
+/// one.
+struct DynamicRouterExpression {
+    bean: Value,
+    method: Option<String>,
+}
+
+impl Expression for DynamicRouterExpression {
+    fn evaluate(&self, exchange: &Exchange) -> CamelResult<Value> {
+        // the method may change the exchange: call it on a copy
+        self.evaluate_mut(&mut exchange.clone())
+    }
+
+    fn evaluate_mut(&self, exchange: &mut Exchange) -> CamelResult<Value> {
+        Ok(invoke_bean(&self.bean, self.method.as_deref(), exchange)?.unwrap_or(Value::Null))
+    }
+
+    fn describe(&self) -> String {
+        format!(
+            "DynamicRouter[invoking: {} on bean: {}]",
+            self.method.as_deref().unwrap_or("<only method>"),
+            self.bean
+        )
+    }
+}
+
+impl BeanProcessor {
+    /// The processor of the EIP annotation of the method (created once per method, Java
+    /// `MethodInfo`).
+    async fn eip_processor(
+        &self,
+        exchange: &Exchange,
+        method: &str,
+        annotation: &EipAnnotation,
+    ) -> CamelResult<SharedProcessor> {
+        if let Some(p) = self.eip_processors.lock().unwrap().get(method) {
+            return Ok(p.clone());
+        }
+        let context = exchange.context();
+        let factory =
+            context_plugin::<Arc<dyn AnnotationBasedProcessorFactory>>(context.as_ref())
+                .ok_or_else(|| {
+                    CamelError::illegal_state(
+                        "Cannot route with the EIP annotation of the bean method: the context has no AnnotationBasedProcessorFactory plugin (as camel_core::default_context() adds)",
+                    )
+                })?;
+        let eh = self.error_handler.clone();
+        let p = match annotation {
+            EipAnnotation::RecipientList(a) => factory.create_recipient_list(context, a, eh)?,
+            EipAnnotation::RoutingSlip(a) => factory.create_routing_slip(context, a, eh)?,
+            EipAnnotation::DynamicRouter(a) => factory.create_dynamic_router(context, a, eh)?,
+        };
+        p.start_processor().await?;
+        let mut processors = self.eip_processors.lock().unwrap();
+        Ok(processors.entry(method.to_string()).or_insert(p).clone())
+    }
+
+    /// Calls the method of the bean, or routes with the EIP of its annotation.
+    async fn call(&self, bean: &Value, exchange: &mut Exchange) -> CamelResult<()> {
+        let Some(b) = exchange_bean(bean) else {
+            if let Some(result) = invoke_bean(bean, self.method.as_deref(), exchange)? {
+                exchange.message_mut().set_body(result);
+            }
+            return Ok(());
+        };
+        let (name, args) = resolve_method(bean, b.as_ref(), self.method.as_deref(), exchange)?;
+        let Some(annotation) = b.eip_annotation(&name) else {
+            if let Some(result) = invoke_resolved(b.as_ref(), &name, args, exchange)? {
+                exchange.message_mut().set_body(result);
+            }
+            return Ok(());
+        };
+        let eip = self.eip_processor(exchange, &name, &annotation).await?;
+        let slip = match annotation {
+            // the dynamic router is invoked beforehand: it calls the method for each step
+            EipAnnotation::DynamicRouter(_) => {
+                expression_value(Arc::new(DynamicRouterExpression {
+                    bean: bean.clone(),
+                    method: self.method.clone(),
+                }))
+            }
+            _ => invoke_resolved(b.as_ref(), &name, args, exchange)?.unwrap_or(Value::Null),
+        };
+        exchange.set_property(EVALUATE_EXPRESSION_RESULT, slip);
+        eip.process(exchange).await
+    }
 }
 
 impl Processor for BeanProcessor {
@@ -169,10 +297,20 @@ impl Processor for BeanProcessor {
                     return p.process(exchange).await;
                 }
             }
-            if let Some(result) = invoke_bean(&bean, self.method.as_deref(), exchange)? {
-                exchange.message_mut().set_body(result);
-            }
-            Ok(())
+            self.call(&bean, exchange).await
+        })
+    }
+
+    fn stop_processor(&self) -> BoxFuture<'_, CamelResult<()>> {
+        Box::pin(async move {
+            let processors: Vec<SharedProcessor> = self
+                .eip_processors
+                .lock()
+                .unwrap()
+                .drain()
+                .map(|(_, p)| p)
+                .collect();
+            stop_processors(&processors).await
         })
     }
 }
@@ -189,8 +327,9 @@ impl BeanProcessorFactory for DefaultBeanProcessorFactory {
         context: &Arc<dyn CamelContext>,
         bean: &BeanReference,
         method: Option<&str>,
+        error_handler: Option<ErrorHandlerWrapper>,
     ) -> CamelResult<SharedProcessor> {
-        let processor = BeanProcessor::new(bean.clone(), method);
+        let processor = BeanProcessor::new(bean.clone(), method).with_error_handler(error_handler);
         processor.validate(context)?;
         Ok(Arc::new(processor))
     }

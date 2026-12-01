@@ -10,6 +10,7 @@ mod async_endpoint_error_test;
 mod async_endpoint_misc_test;
 mod async_endpoint_more_test;
 mod async_endpoint_test;
+mod bean_eip_annotation_test;
 mod cbr_test;
 mod choice_misc_test;
 mod choice_no_otherwise_test;

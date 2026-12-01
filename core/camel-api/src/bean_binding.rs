@@ -40,11 +40,12 @@
 //! assert_eq!("Greeter", value.to_string());
 //! ```
 
+use crate::annotations::EipAnnotation;
 use crate::context::CamelContext;
 use crate::convert::FromValue;
 use crate::error::{CamelError, CamelResult, ErrorKind};
 use crate::exchange::Exchange;
-use crate::processor::SharedProcessor;
+use crate::processor::{ErrorHandlerWrapper, SharedProcessor};
 use camel_util::value::{ObjectRef, Value};
 use std::fmt;
 use std::sync::Arc;
@@ -144,6 +145,15 @@ pub trait ExchangeBean: Send + Sync + 'static {
         false
     }
 
+    /// The EIP annotation of the method (Java `@RecipientList`, `@RoutingSlip` or
+    /// `@DynamicRouter` on the method): the bean EIP and component then route the exchange with
+    /// the EIP, to the endpoints the method returns, instead of setting the result as the body.
+    /// The default is none.
+    fn eip_annotation(&self, method: &str) -> Option<EipAnnotation> {
+        let _ = method;
+        None
+    }
+
     /// Calls the method of the invocation (one of [`method_names`](Self::method_names)).
     ///
     /// # Errors
@@ -235,6 +245,15 @@ impl fmt::Debug for BeanReference {
 pub trait BeanProcessorFactory: Send + Sync {
     /// The processor calling the method of the bean (`None`: the only method of the bean).
     ///
+    /// # Arguments
+    ///
+    /// * `context` - the context
+    /// * `bean` - the bean
+    /// * `method` - the method to call, `None` for the only method of the bean
+    /// * `error_handler` - the error handler of the route (Java `ErrorHandlerAware`), used by
+    ///   the EIP of an [annotated method](ExchangeBean::eip_annotation) to send to each
+    ///   endpoint; `None` for none
+    ///
     /// # Errors
     ///
     /// Returns an error if the processor cannot be created, such as a `NoSuchBeanException`
@@ -244,6 +263,7 @@ pub trait BeanProcessorFactory: Send + Sync {
         context: &Arc<dyn CamelContext>,
         bean: &BeanReference,
         method: Option<&str>,
+        error_handler: Option<ErrorHandlerWrapper>,
     ) -> CamelResult<SharedProcessor>;
 }
 

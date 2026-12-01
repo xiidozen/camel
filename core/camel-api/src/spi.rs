@@ -2,6 +2,7 @@
 //! routing engine and components plug into.
 
 pub mod aggregation_repository;
+pub mod annotation_based_processor_factory;
 pub mod data_format;
 pub mod event;
 pub mod exchange_formatter;

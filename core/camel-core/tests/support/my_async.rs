@@ -165,7 +165,16 @@ impl Producer for MyAsyncProducer {
 pub async fn async_context(
     routes: impl camel_core::prelude::RouteBuilder,
 ) -> super::ContextTestSupport {
+    async_context_with_beans([], routes).await
+}
+
+/// [`async_context`] with the beans in the registry.
+pub async fn async_context_with_beans<'a>(
+    beans: impl IntoIterator<Item = (&'a str, camel_core::prelude::Value)>,
+    routes: impl camel_core::prelude::RouteBuilder,
+) -> super::ContextTestSupport {
     let t = super::ContextTestSupport::new();
+    t.bind_beans(beans);
     t.context
         .add_component("async", Arc::new(MyAsyncComponent))
         .expect("the async component");

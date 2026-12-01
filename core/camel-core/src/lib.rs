@@ -142,6 +142,13 @@ pub fn register_core_components(context: &DefaultCamelContext) {
     context.add_plugin(camel_api::message_history::MessageHistoryFactory::default());
     // the custom functions of the simple language
     context.add_plugin(camel_api::spi::simple_function::SimpleFunctionRegistry::default());
+    // the factory of the processors of the EIP annotations of bean methods (Java
+    // AnnotationBasedProcessorFactory plugin)
+    context.add_plugin::<Arc<
+        dyn camel_api::spi::annotation_based_processor_factory::AnnotationBasedProcessorFactory,
+    >>(Arc::new(
+        camel_core_processor::annotation_factory::DefaultAnnotationBasedProcessorFactory,
+    ));
     // the factory of the processors of the bean EIP (Java BeanProcessorFactory plugin)
     context.add_plugin::<Arc<dyn BeanProcessorFactory>>(Arc::new(
         camel_bean::DefaultBeanProcessorFactory,

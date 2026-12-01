@@ -13,6 +13,7 @@
 #![deny(rustdoc::broken_intra_doc_links)]
 
 pub mod aggregate;
+pub mod annotation_factory;
 pub mod choice;
 pub mod claim_check;
 pub mod data_format;

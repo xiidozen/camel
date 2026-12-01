@@ -113,6 +113,11 @@ Crates live **in the directory of the Maven module they replace** (`core/camel-a
   `Arc<dyn BeanProcessorFactory>` context plugin (`DefaultCamelContext::add_plugin`,
   `camel_api::context::context_plugin`) the reifier uses for the bean EIP (`.bean(..)`,
   `.bean_method(..)`; `method(..)`/`method_ref(..)` expressions).
+  EIP annotations of bean methods (Java `@RecipientList`/`@RoutingSlip`/`@DynamicRouter`):
+  `ExchangeBean::eip_annotation` (`MethodBean::annotate`), `camel_api::annotations`, the
+  `AnnotationBasedProcessorFactory` plugin (`camel_core_processor::annotation_factory`); the bean
+  processor gets the route error handler as a `camel_api::processor::ErrorHandlerWrapper` (Java
+  `ErrorHandlerAware`).
 - Test helpers in `core/camel-core/tests/support`: `ContextTestSupport`, `cause_of` (Java
   `getCause()`), `await_until` (Awaitility; never a bare sleep loop), `body_in_aggregating_strategy`.
 - Unit of work: the exchange carries it (`Exchange::begin_unit_of_work`, `original_message`,

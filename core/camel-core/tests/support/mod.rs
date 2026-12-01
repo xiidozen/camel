@@ -29,6 +29,30 @@ impl ContextTestSupport {
         t
     }
 
+    /// A context with the beans in the registry (Java `createCamelRegistry`) and the routes,
+    /// started.
+    pub async fn with_beans_and_routes<'a>(
+        beans: impl IntoIterator<Item = (&'a str, Value)>,
+        routes: impl RouteBuilder,
+    ) -> Self {
+        let t = Self::new();
+        t.bind_beans(beans);
+        t.context
+            .add_routes(routes)
+            .await
+            .expect("the routes of the test");
+        t.context.start().await.expect("the context starts");
+        t
+    }
+
+    /// Binds the beans in the registry of the context.
+    pub fn bind_beans<'a>(&self, beans: impl IntoIterator<Item = (&'a str, Value)>) {
+        let registry = self.context.registry().expect("a registry");
+        for (name, bean) in beans {
+            registry.bind(name, bean).expect("the bean is bound");
+        }
+    }
+
     /// A context without routes, not started (Java `isUseRouteBuilder() == false`).
     pub fn new() -> Self {
         let context = camel_core::default_context();

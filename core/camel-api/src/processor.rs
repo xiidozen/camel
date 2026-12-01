@@ -213,6 +213,12 @@ pub trait Expression: Send + Sync {
 /// A shared expression.
 pub type SharedExpression = Arc<dyn Expression>;
 
+/// Wraps a processor in an error handler (Java `ErrorHandlerAware.setErrorHandler`): the EIPs
+/// sending to dynamic endpoints (such as the recipient list of a `@RecipientList` bean method)
+/// send to each endpoint through the error handler of their route, so a failed endpoint is
+/// redelivered, not the whole EIP.
+pub type ErrorHandlerWrapper = Arc<dyn Fn(SharedProcessor) -> SharedProcessor + Send + Sync>;
+
 /// An expression from a closure.
 pub struct FnExpression<F>(F);
 

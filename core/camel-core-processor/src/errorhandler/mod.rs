@@ -19,7 +19,8 @@ use camel_api::exchange_constants::{
     REDELIVERY_COUNTER, REDELIVERY_DELAY, REDELIVERY_MAX_COUNTER, TO_ENDPOINT,
 };
 use camel_api::processor::{
-    start_processors, stop_processors, BoxFuture, Processor, SharedPredicate, SharedProcessor,
+    start_processors, stop_processors, BoxFuture, ErrorHandlerWrapper, Processor, SharedPredicate,
+    SharedProcessor,
 };
 use camel_api::spi::event::{notify, CamelEvent};
 use exception_policy::{find_exception_policy, ExceptionPolicy};
@@ -108,6 +109,12 @@ impl ErrorHandlerConfig {
                 p.retry_while.is_some() || p.redelivery.maximum_redeliveries.is_some_and(|m| m != 0)
             })
     }
+}
+
+/// The wrapper sending through a [`RedeliveryErrorHandler`] of the configuration (the error
+/// handler given to the EIPs sending to dynamic endpoints, Java `ErrorHandlerAware`).
+pub fn error_handler_wrapper(config: Arc<ErrorHandlerConfig>) -> ErrorHandlerWrapper {
+    Arc::new(move |output| Arc::new(RedeliveryErrorHandler::new(output, config.clone())))
 }
 
 /// Java `ExchangeHelper.logIds`: `(MessageId: x on ExchangeId: y)`.
