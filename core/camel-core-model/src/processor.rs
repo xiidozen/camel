@@ -229,6 +229,7 @@ impl ProcessorDefinition {
             | Eip::LoadBalance { steps, .. }
             | Eip::Loop { steps, .. }
             | Eip::Step { steps, .. }
+            | Eip::Policy { steps, .. }
             | Eip::Split { steps, .. }
             | Eip::Multicast { steps, .. } => steps.iter().collect(),
             Eip::Aggregate(a) => a.steps.iter().collect(),
@@ -274,6 +275,46 @@ impl fmt::Debug for ProcessRef {
         match self {
             ProcessRef::Ref(r) => write!(f, "Ref({r})"),
             ProcessRef::Processor(_) => f.write_str("Processor"),
+        }
+    }
+}
+
+/// The policy of a `policy` step (Java `PolicyDefinition` policy or ref).
+#[derive(Clone)]
+pub enum PolicyRef {
+    /// A policy bean looked up in the registry by name.
+    Ref(String),
+    /// A policy given in Rust code.
+    Policy(camel_api::spi::policy::SharedPolicy),
+}
+
+impl From<&str> for PolicyRef {
+    fn from(name: &str) -> Self {
+        PolicyRef::Ref(name.to_string())
+    }
+}
+
+impl From<camel_api::spi::policy::SharedPolicy> for PolicyRef {
+    fn from(policy: camel_api::spi::policy::SharedPolicy) -> Self {
+        PolicyRef::Policy(policy)
+    }
+}
+
+impl fmt::Display for PolicyRef {
+    /// Java `PolicyDefinition.description()`: `ref:name`, or the policy.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PolicyRef::Ref(r) => write!(f, "ref:{r}"),
+            PolicyRef::Policy(_) => f.write_str("Policy"),
+        }
+    }
+}
+
+impl fmt::Debug for PolicyRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PolicyRef::Ref(r) => write!(f, "Ref({r})"),
+            PolicyRef::Policy(_) => f.write_str("Policy"),
         }
     }
 }
@@ -747,6 +788,13 @@ pub enum Eip {
         /// The comparator (`None`: the natural order).
         comparator: Option<SortComparator>,
     },
+    /// The steps wrapped by a policy (`policy`).
+    Policy {
+        /// The policy.
+        policy: PolicyRef,
+        /// The steps.
+        steps: Vec<ProcessorDefinition>,
+    },
     /// The steps as a step with an id (`step`).
     Step {
         /// The id of the step.
@@ -936,6 +984,7 @@ impl Eip {
             Eip::DynamicRouter { .. } => "dynamicRouter",
             Eip::Sort { .. } => "sort",
             Eip::Step { .. } => "step",
+            Eip::Policy { .. } => "policy",
             Eip::Validate(_) => "validate",
             Eip::Resequence(_) => "resequence",
             Eip::Throttle { .. } => "throttle",
@@ -1094,6 +1143,7 @@ impl fmt::Display for ProcessorDefinition {
                 None => f.write_str("sort[body]"),
             },
             Eip::Step { steps, .. } => write!(f, "Step[{}]", Steps(steps)),
+            Eip::Policy { policy, .. } => write!(f, "Policy[{policy}]"),
             Eip::Validate(e) => write!(f, "Validate[{e} -> []]"),
             Eip::Resequence(r) => {
                 write!(f, "Resequencer[{} -> {}]", r.expression, Steps(&r.steps))

@@ -552,6 +552,21 @@ pub trait Dsl: Sized {
         })
     }
 
+    /// Wraps the steps with a policy (Java `.policy(ref)` / `.policy(policy)` ... `.end()`):
+    /// the name of a [`Policy`](camel_api::spi::policy::Policy) bean of the registry, or the
+    /// policy. The policy can apply interceptors around the steps, such as transactions or
+    /// security checks.
+    fn policy<F>(self, policy: impl Into<crate::processor::PolicyRef>, steps: F) -> Self
+    where
+        F: FnOnce(StepsDsl) -> StepsDsl,
+    {
+        let steps = steps(StepsDsl::default()).steps;
+        self.eip(Eip::Policy {
+            policy: policy.into(),
+            steps,
+        })
+    }
+
     /// Sends a copy (`InOut`) of the exchange to the endpoint of the uri (a simple expression)
     /// and merges the reply, by default the reply replaces the message (Java `.enrich(..)`);
     /// see [`aggregation_strategy`](Self::aggregation_strategy) and

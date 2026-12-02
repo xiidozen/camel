@@ -486,3 +486,21 @@ async fn route_delayer() {
     // each of the two steps is delayed
     assert!(watch.elapsed() >= std::time::Duration::from_millis(60));
 }
+
+#[test]
+fn policy_definition() {
+    assert_eq!(
+        vec!["Policy[ref:myPolicy]"],
+        steps(
+            r#"
+- from:
+    uri: "direct:start"
+    steps:
+      - policy:
+          ref: myPolicy
+          steps:
+            - to: "mock:a"
+"#
+        )
+    );
+}

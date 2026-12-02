@@ -11,6 +11,7 @@ pub mod idempotent_repository;
 pub mod inflight;
 pub mod language;
 pub mod log_listener;
+pub mod policy;
 pub mod poll_strategy;
 pub mod properties;
 pub mod registry;

@@ -853,6 +853,25 @@ impl<'a> RouteReifier<'a> {
                 ))
             }
             Eip::Step { id, steps } => Arc::new(StepProcessor::new(id, self.step_list(steps)?)),
+            Eip::Policy { policy, .. } => {
+                // Java PolicyReifier
+                let policy = resolve_policy(self.context, policy)?;
+                // before wrap (on a copy of the node: the model of the route is not changed)
+                let mut node = def.clone();
+                policy.before_wrap(self.route_id, &mut node);
+                // create processor after the before wrap
+                let Eip::Policy { steps, .. } = &node.eip else {
+                    return Err(CamelError::illegal_state(
+                        "The policy changed its node into another EIP",
+                    ));
+                };
+                let child: SharedProcessor = Arc::new(Pipeline::new(self.step_list(steps)?));
+                // wrap: the steps keep their lifecycle (Java WrapProcessor)
+                let target = policy.wrap(self.route_id, child.clone());
+                Arc::new(camel_core_processor::routing::WrapProcessor::new(
+                    target, child,
+                ))
+            }
             Eip::Enrich {
                 uri,
                 strategy,
@@ -1519,6 +1538,26 @@ fn overrides(d: &RedeliveryPolicyDefinition) -> RedeliveryPolicyOverrides {
         log_exhausted_message_history: d.log_exhausted_message_history,
         log_exhausted_message_body: d.log_exhausted_message_body,
         delay_pattern: d.delay_pattern.clone(),
+    }
+}
+
+/// The policy of a `policy` step (Java `AbstractPolicyReifier.resolvePolicy`): the policy,
+/// or the policy bean of the registry (Java `mandatoryLookup`).
+fn resolve_policy(
+    context: &Arc<dyn CamelContext>,
+    policy: &camel_core_model::processor::PolicyRef,
+) -> CamelResult<camel_api::spi::policy::SharedPolicy> {
+    use camel_core_model::processor::PolicyRef;
+    match policy {
+        PolicyRef::Policy(p) => Ok(p.clone()),
+        PolicyRef::Ref(name) => {
+            let not_found =
+                || CamelError::no_such_bean_of_type(Some(name), "org.apache.camel.spi.Policy");
+            let registry = context.registry().ok_or_else(not_found)?;
+            lookup_bean::<camel_api::spi::policy::SharedPolicy>(registry.as_ref(), name)
+                .map(|p| (*p).clone())
+                .ok_or_else(not_found)
+        }
     }
 }
 

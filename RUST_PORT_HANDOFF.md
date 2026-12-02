@@ -130,6 +130,9 @@ Crates live **in the directory of the Maven module they replace** (`core/camel-a
   custom executor, shutdown awareness. The seda producer hands the on completions over to
   the copy it queues (InOnly) and the seda consumer marks the exchange as from its route.
 - The error handler and `onException` support `use_original_message`/`use_original_body`.
+- Policy EIP: `camel_api::spi::policy::Policy` (`before_wrap` gets the node as `&mut dyn Any`, a
+  `ProcessorDefinition`), `.policy(ref_or_policy, |p| ..)`, YAML `policy: {ref, steps}`; the reifier
+  wraps the result in `routing::WrapProcessor` (Java). Pending: `transacted` (TransactedPolicy).
 - Route delayer (Java `DelayerAdvice`): `DefaultCamelContext::set_delayer`, `RouteBuilder::delayer`
   (`delayer_text` for placeholders/units, YAML `delayer`); the reifier wraps each step in
   `camel_core_processor::channel::DelayerAdvice` outside the error handler.

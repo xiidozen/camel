@@ -37,6 +37,7 @@ mod multicast_test;
 mod on_completion_test;
 mod onexception;
 mod pipeline_test;
+mod policy_test;
 mod recipient_list_misc_test;
 mod recipient_list_parallel_test;
 mod recipient_list_test;

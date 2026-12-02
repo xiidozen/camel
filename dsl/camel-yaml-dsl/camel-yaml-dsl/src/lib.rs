@@ -628,6 +628,10 @@ fn step(
             &node.text("id").unwrap_or_default(),
             nested(steps_of(&node, following)?),
         )),
+        "policy" => one(d.policy(
+            node.required("ref", eip)?.as_str(),
+            nested(steps_of(&node, following)?),
+        )),
         "split" => {
             let mut s = d.split(
                 node.required_expression(eip)?,

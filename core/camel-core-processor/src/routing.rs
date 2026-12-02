@@ -435,3 +435,44 @@ impl Processor for SamplingProcessor {
         Box::pin(std::future::ready(Ok(())))
     }
 }
+
+/// A processor wrapping another one (Java `WrapProcessor`): processes with the wrapping
+/// processor (such as the one a policy returns), and manages the lifecycle of the wrapped
+/// processor too, so the steps are started and stopped even when the wrapping processor does
+/// not forward its lifecycle.
+pub struct WrapProcessor {
+    processor: SharedProcessor,
+    wrapped: SharedProcessor,
+}
+
+impl WrapProcessor {
+    /// Processes with `processor`, which wraps `wrapped`.
+    pub fn new(processor: SharedProcessor, wrapped: SharedProcessor) -> Self {
+        WrapProcessor { processor, wrapped }
+    }
+
+    /// The wrapped processor.
+    pub fn wrapped(&self) -> &SharedProcessor {
+        &self.wrapped
+    }
+}
+
+impl Processor for WrapProcessor {
+    fn start_processor(&self) -> BoxFuture<'_, CamelResult<()>> {
+        Box::pin(async move {
+            self.processor.start_processor().await?;
+            self.wrapped.start_processor().await
+        })
+    }
+
+    fn stop_processor(&self) -> BoxFuture<'_, CamelResult<()>> {
+        Box::pin(async move {
+            self.processor.stop_processor().await?;
+            self.wrapped.stop_processor().await
+        })
+    }
+
+    fn process<'a>(&'a self, exchange: &'a mut Exchange) -> BoxFuture<'a, CamelResult<()>> {
+        self.processor.process(exchange)
+    }
+}
