@@ -60,6 +60,8 @@ mod threads_test;
 mod to_dynamic_test;
 mod to_variable_test;
 mod tracer_test;
+mod tracing_issues_test;
+mod tracing_misc_test;
 mod try_processor_test;
 mod validate_test;
 mod validation_test;

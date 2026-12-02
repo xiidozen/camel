@@ -2,7 +2,7 @@
 //! `TimerDelaySecondsTest`, `TimerNegativeDelayTest`, `TimerNegativeNoRepeatCountDelayTest`,
 //! `TimerFiredTimeTest`, `TimerNameTest`, `TimerMultipleConsumerTest`,
 //! `TimerMultipleConsumerStopRouteTest`, `TimerNegativeDelayStopRouteTest`, `TimerRestartTest`,
-//! `TimerRouteTest`, `TimerGracefulShutdownTest` and `TimerEndpointTest` (the endpoint created
+//! `TimerRouteTest`, `TimerRouteWithTracerTest`, `TimerGracefulShutdownTest` and `TimerEndpointTest` (the endpoint created
 //! from its uri; Rust endpoints are created by their component).
 
 use crate::support::ContextTestSupport;
@@ -218,6 +218,16 @@ async fn test_timer_restart() {
 
 #[tokio::test]
 async fn test_timer_invokes_bean_method() {
+    timer_invokes_bean_method(false).await;
+}
+
+/// `TimerRouteWithTracerTest`: the same route, traced.
+#[tokio::test]
+async fn test_timer_route_with_tracer() {
+    timer_invokes_bean_method(true).await;
+}
+
+async fn timer_invokes_bean_method(tracing: bool) {
     // Java MyBean.someMethod(), a void method
     let counter = Arc::new(AtomicI64::new(0));
     let c = counter.clone();
@@ -231,6 +241,7 @@ async fn test_timer_invokes_bean_method() {
         .unwrap()
         .bind("myBean", bean.into_value())
         .unwrap();
+    t.context.set_tracing(tracing);
     t.context
         .add_routes(|r: &mut Routes| {
             r.add(
@@ -247,6 +258,9 @@ async fn test_timer_invokes_bean_method() {
     t.assert_mock_endpoints_satisfied().await;
     let fired = counter.load(Ordering::SeqCst);
     assert!(fired >= 2, "Should have fired 2 or more times was: {fired}");
+    if tracing {
+        assert!(t.context.tracer().unwrap().trace_counter() >= 2);
+    }
 }
 
 #[tokio::test]
