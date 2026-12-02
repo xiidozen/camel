@@ -1845,6 +1845,16 @@ impl RouteDsl {
         self
     }
 
+    /// Adds an intercept strategy wrapping each step of this route (Java
+    /// `addInterceptStrategy`), in addition to those of the context.
+    pub fn intercept_strategy(
+        mut self,
+        strategy: camel_api::spi::intercept_strategy::SharedInterceptStrategy,
+    ) -> Self {
+        self.def.intercept_strategies.push(strategy);
+        self
+    }
+
     /// Disable delayer for this route.
     #[deprecated(since = "4.6.0", note = "use `delayer(0)`")]
     pub fn no_delayer(mut self) -> Self {

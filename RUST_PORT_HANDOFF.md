@@ -133,6 +133,10 @@ Crates live **in the directory of the Maven module they replace** (`core/camel-a
 - Policy EIP: `camel_api::spi::policy::Policy` (`before_wrap` gets the node as `&mut dyn Any`, a
   `ProcessorDefinition`), `.policy(ref_or_policy, |p| ..)`, YAML `policy: {ref, steps}`; the reifier
   wraps the result in `routing::WrapProcessor` (Java). Pending: `transacted` (TransactedPolicy).
+- Intercept strategies (Java `InterceptStrategy`): `camel_api::spi::intercept_strategy`,
+  `DefaultCamelContext::add_intercept_strategy`, route `.intercept_strategy(..)`; the reifier wraps
+  each step (sorted by `order()`, inside the error handler) and gives it the node as a
+  `camel_api::named_node::NamedNode` (partial port: id, label, short name, parent, `as_any`).
 - Route delayer (Java `DelayerAdvice`): `DefaultCamelContext::set_delayer`, `RouteBuilder::delayer`
   (`delayer_text` for placeholders/units, YAML `delayer`); the reifier wraps each step in
   `camel_core_processor::channel::DelayerAdvice` outside the error handler.

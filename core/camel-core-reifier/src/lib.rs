@@ -15,6 +15,7 @@ use camel_api::processor::{
     ExpressionPredicate, Processor, SharedAggregationStrategy, SharedExpression, SharedPredicate,
     SharedProcessor,
 };
+use camel_api::spi::intercept_strategy::SharedInterceptStrategy;
 use camel_api::spi::registry::{find_beans_by_type, lookup_bean};
 use camel_core_model::errorhandler::{
     ErrorHandlerDefinition, ErrorHandlerKind, RedeliveryPolicyDefinition,
@@ -66,7 +67,7 @@ use camel_core_processor::transform::{
 use camel_core_processor::try_catch::{CatchProcessor, FinallyProcessor, TryProcessor};
 use camel_support::endpoint_helper::match_endpoint;
 use camel_util::value::Value;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Creates the expression of the definition: a language expression is created by its language
@@ -288,6 +289,107 @@ pub struct RouteReifier<'a> {
     intercepts: Interception,
     /// The delay at every step (Java `DelayerAdvice`), `None` or `0` for none.
     delayer: Option<u64>,
+    /// The intercept strategies wrapping each step, sorted by order.
+    strategies: Arc<Vec<SharedInterceptStrategy>>,
+    /// The nodes being created (the route, then the enclosing EIPs): the parents of a step.
+    nodes: Arc<Mutex<Vec<Arc<ModelNode>>>>,
+}
+
+/// The definition of a [`ModelNode`].
+enum NodeDefinition {
+    Route(Box<RouteDefinition>),
+    Processor(Box<ProcessorDefinition>),
+}
+
+/// A node of the model of the route, as the intercept strategies see it (Java `NamedNode`).
+struct ModelNode {
+    definition: NodeDefinition,
+    id: Option<String>,
+    custom_id: bool,
+    short_name: String,
+    label: String,
+    description: Option<String>,
+    parent: Option<Arc<ModelNode>>,
+}
+
+impl ModelNode {
+    fn route(route_id: &str, def: &RouteDefinition) -> Self {
+        ModelNode {
+            definition: NodeDefinition::Route(Box::new(def.clone())),
+            id: Some(route_id.to_string()),
+            custom_id: def.id.is_some(),
+            short_name: "route".to_string(),
+            // Java RouteDefinition.getLabel: Route[from[uri]]
+            label: format!("Route[from[{}]]", def.from),
+            description: def.description.clone(),
+            parent: None,
+        }
+    }
+
+    fn processor(def: &ProcessorDefinition, parent: Option<Arc<ModelNode>>) -> Self {
+        let id = match (&def.id, &def.eip) {
+            (Some(id), _) => Some(id.clone()),
+            (None, Eip::Step { id, .. }) => Some(id.clone()),
+            (None, _) => None,
+        };
+        ModelNode {
+            definition: NodeDefinition::Processor(Box::new(def.clone())),
+            custom_id: id.is_some(),
+            id,
+            short_name: def.eip.short_name().to_string(),
+            label: node_label(def),
+            description: def.description.clone(),
+            parent,
+        }
+    }
+}
+
+impl camel_api::named_node::NamedNode for ModelNode {
+    fn id(&self) -> Option<String> {
+        self.id.clone()
+    }
+
+    fn short_name(&self) -> String {
+        self.short_name.clone()
+    }
+
+    fn label(&self) -> String {
+        self.label.clone()
+    }
+
+    fn description_text(&self) -> Option<String> {
+        self.description.clone()
+    }
+
+    fn parent(&self) -> Option<&dyn camel_api::named_node::NamedNode> {
+        self.parent
+            .as_deref()
+            .map(|p| p as &dyn camel_api::named_node::NamedNode)
+    }
+
+    fn has_custom_id_assigned(&self) -> bool {
+        self.custom_id
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        match &self.definition {
+            NodeDefinition::Route(r) => r.as_ref(),
+            NodeDefinition::Processor(p) => p.as_ref(),
+        }
+    }
+}
+
+/// The label of a node (Java `getLabel()`): the short name with the text between the brackets
+/// of the node (such as `to[mock:a]`).
+fn node_label(def: &ProcessorDefinition) -> String {
+    let short_name = def.eip.short_name();
+    let text = def.to_string();
+    match (text.find('['), text.rfind(']')) {
+        (Some(start), Some(end)) if end > start => {
+            format!("{short_name}[{}]", &text[start + 1..end])
+        }
+        _ => short_name.to_string(),
+    }
 }
 
 /// The interceptors applied to the steps of a route (`intercept` and
@@ -308,6 +410,8 @@ impl<'a> RouteReifier<'a> {
             error_handler: None,
             intercepts: Interception::default(),
             delayer: None,
+            strategies: Arc::new(Vec::new()),
+            nodes: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -324,6 +428,8 @@ impl<'a> RouteReifier<'a> {
             error_handler,
             intercepts: Interception::default(),
             delayer: None,
+            strategies: Arc::new(Vec::new()),
+            nodes: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -336,6 +442,8 @@ impl<'a> RouteReifier<'a> {
             error_handler: None,
             intercepts: self.intercepts.clone(),
             delayer: self.delayer,
+            strategies: self.strategies.clone(),
+            nodes: self.nodes.clone(),
         }
     }
 
@@ -345,7 +453,16 @@ impl<'a> RouteReifier<'a> {
     ///
     /// Returns an error if the endpoint, expression or bean of the step cannot be resolved.
     pub fn step(&self, def: &ProcessorDefinition) -> CamelResult<SharedProcessor> {
-        let mut p = self.create(def)?;
+        // the node is the parent of the steps created by its EIP
+        let parent = self.nodes.lock().unwrap().last().cloned();
+        let node = Arc::new(ModelNode::processor(def, parent));
+        self.nodes.lock().unwrap().push(node.clone());
+        let created = self.create(def);
+        self.nodes.lock().unwrap().pop();
+        let mut p = created?;
+        if !self.strategies.is_empty() {
+            p = self.intercept(&node, p)?;
+        }
         if self.context.is_message_history() {
             p = self.with_message_history(def, p);
         }
@@ -371,6 +488,38 @@ impl<'a> RouteReifier<'a> {
             p = Arc::new(camel_core_processor::channel::DelayerAdvice::new(delay, p));
         }
         Ok(p)
+    }
+
+    /// Wraps the processor of the step with the intercept strategies (Java `DefaultChannel`):
+    /// the first (lowest order) strategy is invoked first; each wrapping processor is wrapped
+    /// so the wrapped one keeps its lifecycle (Java `WrapProcessor`).
+    fn intercept(
+        &self,
+        node: &ModelNode,
+        processor: SharedProcessor,
+    ) -> CamelResult<SharedProcessor> {
+        let mut target = processor.clone();
+        for strategy in self.strategies.iter().rev() {
+            let next = if Arc::ptr_eq(&target, &processor) {
+                None
+            } else {
+                Some(processor.clone())
+            };
+            let wrapped = strategy.wrap_processor_in_interceptors(
+                self.context,
+                node,
+                target.clone(),
+                next,
+            )?;
+            target = if Arc::ptr_eq(&wrapped, &target) {
+                wrapped
+            } else {
+                Arc::new(camel_core_processor::routing::WrapProcessor::new(
+                    wrapped, target,
+                ))
+            };
+        }
+        Ok(target)
     }
 
     /// Records the step in the message history when its node matches the node pattern of the
@@ -404,13 +553,7 @@ impl<'a> RouteReifier<'a> {
             }
         }
         // the Java label: the short name with the text between the brackets of the node
-        let text = def.to_string();
-        let label = match (text.find('['), text.rfind(']')) {
-            (Some(start), Some(end)) if end > start => {
-                format!("{short_name}[{}]", &text[start + 1..end])
-            }
-            _ => short_name.clone(),
-        };
+        let label = node_label(def);
         Arc::new(MessageHistoryProcessor::new(
             HistoryNode {
                 route_id: self.route_id.to_string(),
@@ -1289,6 +1432,16 @@ pub fn reify_route(
         )
     })?;
     let mut reifier = RouteReifier::with_error_handler(context, route_id, error_handler);
+    // the intercept strategies of the context and the route, sorted by order (stable)
+    let mut strategies = context.intercept_strategies();
+    strategies.extend(def.intercept_strategies.iter().cloned());
+    strategies.sort_by_key(|s| s.order());
+    reifier.strategies = Arc::new(strategies);
+    reifier
+        .nodes
+        .lock()
+        .unwrap()
+        .push(Arc::new(ModelNode::route(route_id, def)));
     reifier.delayer = route_delayer(context, def).map_err(|e| {
         let mut route = def.clone();
         route.id = Some(route_id.to_string());

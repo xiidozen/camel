@@ -27,6 +27,13 @@ pub trait CamelContext: Send + Sync {
         false
     }
 
+    /// The intercept strategies of the context (Java
+    /// `getCamelContextExtension().getInterceptStrategies()`): they wrap each step of the
+    /// routes created after they are added.
+    fn intercept_strategies(&self) -> Vec<crate::spi::intercept_strategy::SharedInterceptStrategy> {
+        Vec::new()
+    }
+
     /// The delay value in millis that a message is delayed at every step it takes in the route
     /// path (Java `getDelayer`), `None` if disabled. A route can override it.
     fn delayer(&self) -> Option<u64> {

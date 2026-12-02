@@ -9,6 +9,7 @@ pub mod exchange_formatter;
 pub mod header_filter;
 pub mod idempotent_repository;
 pub mod inflight;
+pub mod intercept_strategy;
 pub mod language;
 pub mod log_listener;
 pub mod policy;

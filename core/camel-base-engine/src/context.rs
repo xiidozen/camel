@@ -59,6 +59,7 @@ pub struct DefaultCamelContext {
     global_options: RwLock<HashMap<String, String>>,
     message_history: AtomicBool,
     delayer: RwLock<Option<u64>>,
+    intercept_strategies: RwLock<Vec<camel_api::spi::intercept_strategy::SharedInterceptStrategy>>,
     use_breadcrumb: AtomicBool,
     plugins: RwLock<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
     properties: Arc<DefaultPropertiesComponent>,
@@ -100,6 +101,7 @@ impl DefaultCamelContext {
             global_options: RwLock::new(HashMap::new()),
             message_history: AtomicBool::new(false),
             delayer: RwLock::new(None),
+            intercept_strategies: RwLock::new(Vec::new()),
             use_breadcrumb: AtomicBool::new(false),
             plugins: RwLock::new(HashMap::new()),
             properties: {
@@ -204,6 +206,15 @@ impl DefaultCamelContext {
     /// is set.
     pub fn set_delayer(&self, delay: Option<u64>) {
         *self.delayer.write().unwrap() = delay;
+    }
+
+    /// Adds an intercept strategy (Java `getCamelContextExtension().addInterceptStrategy`): it
+    /// wraps each step of the routes created after it is added.
+    pub fn add_intercept_strategy(
+        &self,
+        strategy: camel_api::spi::intercept_strategy::SharedInterceptStrategy,
+    ) {
+        self.intercept_strategies.write().unwrap().push(strategy);
     }
 
     /// Sets whether the exchanges get a `breadcrumbId` header (Java `setUseBreadcrumb`).
@@ -872,6 +883,12 @@ impl CamelContext for DefaultCamelContext {
 
     fn is_message_history(&self) -> bool {
         self.message_history.load(Ordering::Relaxed)
+    }
+
+    fn intercept_strategies(
+        &self,
+    ) -> Vec<camel_api::spi::intercept_strategy::SharedInterceptStrategy> {
+        self.intercept_strategies.read().unwrap().clone()
     }
 
     fn delayer(&self) -> Option<u64> {

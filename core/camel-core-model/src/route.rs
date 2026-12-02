@@ -52,6 +52,9 @@ pub struct RouteDefinition {
     /// The delay in millis at every step of the route (supports property placeholders; `0`
     /// disables the delayer of the context), `None` for the delayer of the context.
     pub delayer: Option<String>,
+    /// The intercept strategies of the route (Java `addInterceptStrategy`), in addition to
+    /// those of the context.
+    pub intercept_strategies: Vec<camel_api::spi::intercept_strategy::SharedInterceptStrategy>,
 }
 
 /// A policy of a route: the policy, or the name of a policy bean of the registry.
@@ -95,6 +98,7 @@ impl RouteDefinition {
             builder_intercept_send_to_endpoints: Vec::new(),
             route_policies: Vec::new(),
             delayer: None,
+            intercept_strategies: Vec::new(),
         }
     }
 }

@@ -27,6 +27,7 @@ mod filter_test;
 mod idempotent_consumer_test;
 mod inflight_repository_test;
 mod intercept;
+mod intercept_strategy_test;
 mod load_balancer_test;
 mod loop_misc_test;
 mod loop_test;
