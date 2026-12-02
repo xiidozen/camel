@@ -34,6 +34,31 @@ pub trait CamelContext: Send + Sync {
         Vec::new()
     }
 
+    /// Whether tracing is enabled (Java `isTracing`, default `false`): the steps of the routes
+    /// created after it is set are traced by the [`tracer`](Self::tracer). A route can override
+    /// it.
+    fn is_tracing(&self) -> bool {
+        false
+    }
+
+    /// Whether to set tracing on standby (Java `isTracingStandby`): the routes are created with
+    /// tracing, and the tracer can be enabled later.
+    fn is_tracing_standby(&self) -> bool {
+        false
+    }
+
+    /// The tracer (Java `getTracer`), `None` if the context has none.
+    fn tracer(&self) -> Option<crate::spi::tracer::SharedTracer> {
+        None
+    }
+
+    /// The notifier capturing the endpoints the traced exchanges are sent to, created and
+    /// added to the event notifiers on first use (Java
+    /// `TracingAdvice.getOrCreateEventNotifier`); `None` if the context has no event notifiers.
+    fn trace_advice_notifier(&self) -> Option<Arc<crate::spi::tracer::TraceAdviceEventNotifier>> {
+        None
+    }
+
     /// The delay value in millis that a message is delayed at every step it takes in the route
     /// path (Java `getDelayer`), `None` if disabled. A route can override it.
     fn delayer(&self) -> Option<u64> {

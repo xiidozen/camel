@@ -137,6 +137,10 @@ Crates live **in the directory of the Maven module they replace** (`core/camel-a
   `DefaultCamelContext::add_intercept_strategy`, route `.intercept_strategy(..)`; the reifier wraps
   each step (sorted by `order()`, inside the error handler) and gives it the node as a
   `camel_api::named_node::NamedNode` (partial port: id, label, short name, parent, `as_any`).
+- Tracing (Java `Tracer`/`DefaultTracer`): `camel_api::spi::tracer`, `camel_base_engine::tracer::DefaultTracer`
+  (logger `org.apache.camel.Tracing`), `DefaultCamelContext::set_tracing`/`set_tracing_standby`/
+  `set_tracing_pattern`/`set_tracer`, route `.trace(bool)` (YAML `trace`); the reifier wraps each step in
+  `channel::TracingAdvice` (outermost). Pending: BacklogTracer, tracing of rest/template routes.
 - Route delayer (Java `DelayerAdvice`): `DefaultCamelContext::set_delayer`, `RouteBuilder::delayer`
   (`delayer_text` for placeholders/units, YAML `delayer`); the reifier wraps each step in
   `camel_core_processor::channel::DelayerAdvice` outside the error handler.

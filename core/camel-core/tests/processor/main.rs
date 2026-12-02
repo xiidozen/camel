@@ -59,6 +59,7 @@ mod splitter_test;
 mod threads_test;
 mod to_dynamic_test;
 mod to_variable_test;
+mod tracer_test;
 mod try_processor_test;
 mod validate_test;
 mod validation_test;

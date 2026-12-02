@@ -504,3 +504,19 @@ fn policy_definition() {
         )
     );
 }
+
+#[test]
+fn route_trace_option() {
+    let routes = YamlRoutes::parse(
+        r#"
+- route:
+    trace: "true"
+    from:
+      uri: "direct:start"
+      steps:
+        - to: "mock:a"
+"#,
+    )
+    .unwrap();
+    assert_eq!(Some("true"), routes.route_definitions()[0].trace.as_deref());
+}

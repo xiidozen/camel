@@ -1086,7 +1086,11 @@ impl fmt::Display for ProcessorDefinition {
             Eip::Stop => f.write_str("Stop"),
             Eip::Process(ProcessRef::Ref(r)) => write!(f, "process[ref:{r}]"),
             Eip::Process(ProcessRef::Processor(p)) => {
-                write!(f, "process[Processor@{:p}]", std::sync::Arc::as_ptr(p))
+                write!(
+                    f,
+                    "process[Processor@{:p}]",
+                    std::sync::Arc::as_ptr(p).cast::<()>()
+                )
             }
             Eip::ThrowException(e) => write!(
                 f,

@@ -1233,6 +1233,9 @@ impl YamlRoutes {
                     if let Some(d) = n.text("delayer") {
                         def.delayer = Some(d);
                     }
+                    if let Some(t) = n.text("trace") {
+                        def.trace = Some(t);
+                    }
                     if let Some(eh) = n.get("errorHandler") {
                         def.error_handler = Some(error_handler(eh)?);
                     }

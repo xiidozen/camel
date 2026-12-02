@@ -293,6 +293,15 @@ pub struct RouteReifier<'a> {
     strategies: Arc<Vec<SharedInterceptStrategy>>,
     /// The nodes being created (the route, then the enclosing EIPs): the parents of a step.
     nodes: Arc<Mutex<Vec<Arc<ModelNode>>>>,
+    /// The tracing of the steps, `None` when the route is not traced.
+    tracing: Option<Arc<Tracing>>,
+}
+
+/// The tracing of the steps of a route (Java `TracingAdvice` of each channel).
+struct Tracing {
+    tracer: camel_api::spi::tracer::SharedTracer,
+    after_route: Arc<camel_core_processor::channel::TracingAfterRoute>,
+    notifier: Option<Arc<camel_api::spi::tracer::TraceAdviceEventNotifier>>,
 }
 
 /// The definition of a [`ModelNode`].
@@ -412,6 +421,7 @@ impl<'a> RouteReifier<'a> {
             delayer: None,
             strategies: Arc::new(Vec::new()),
             nodes: Arc::new(Mutex::new(Vec::new())),
+            tracing: None,
         }
     }
 
@@ -430,6 +440,7 @@ impl<'a> RouteReifier<'a> {
             delayer: None,
             strategies: Arc::new(Vec::new()),
             nodes: Arc::new(Mutex::new(Vec::new())),
+            tracing: None,
         }
     }
 
@@ -444,6 +455,7 @@ impl<'a> RouteReifier<'a> {
             delayer: self.delayer,
             strategies: self.strategies.clone(),
             nodes: self.nodes.clone(),
+            tracing: self.tracing.clone(),
         }
     }
 
@@ -486,6 +498,16 @@ impl<'a> RouteReifier<'a> {
         // delayed by it)
         if let Some(delay) = self.delayer.filter(|d| *d > 0) {
             p = Arc::new(camel_core_processor::channel::DelayerAdvice::new(delay, p));
+        }
+        // the tracing advice runs before the other advices of the channel
+        if let Some(t) = &self.tracing {
+            p = Arc::new(camel_core_processor::channel::TracingAdvice::new(
+                t.tracer.clone(),
+                node,
+                Some(t.after_route.clone()),
+                t.notifier.clone(),
+                p,
+            ));
         }
         Ok(p)
     }
@@ -1393,6 +1415,43 @@ fn set_aside_file_functions(text: &str) -> (String, Vec<String>) {
     (out, kept)
 }
 
+/// The tracing of the route (Java `RouteReifier` and `DefaultRoute.isTracing`): the trace
+/// option of the route definition (after the property placeholders are resolved), else the
+/// tracing of the context; the routes are traced on standby too.
+fn route_tracing(
+    context: &Arc<dyn CamelContext>,
+    route_id: &str,
+    def: &RouteDefinition,
+) -> CamelResult<Option<Arc<Tracing>>> {
+    let enabled = match &def.trace {
+        Some(text) => {
+            let text = resolve_placeholders(context, text)?;
+            camel_util::object_helper::to_boolean(&camel_util::value::Value::from(text.as_str()))
+                .ok_or_else(|| {
+                    CamelError::illegal_argument(format!(
+                        "The trace option is not a boolean: {text}"
+                    ))
+                })?
+        }
+        None => context.is_tracing(),
+    };
+    if !(enabled || context.is_tracing_standby()) {
+        return Ok(None);
+    }
+    let Some(tracer) = context.tracer() else {
+        return Ok(None);
+    };
+    Ok(Some(Arc::new(Tracing {
+        after_route: Arc::new(camel_core_processor::channel::TracingAfterRoute::new(
+            tracer.clone(),
+            route_id,
+            &def.from,
+        )),
+        notifier: context.trace_advice_notifier(),
+        tracer,
+    })))
+}
+
 /// The delayer of the route (Java `RouteReifier` and `DefaultRoute.getDelayer`): the delayer
 /// of the route definition (a duration in millis, or with a unit such as `2s`, after the
 /// property placeholders are resolved), else the delayer of the context.
@@ -1442,6 +1501,16 @@ pub fn reify_route(
         .lock()
         .unwrap()
         .push(Arc::new(ModelNode::route(route_id, def)));
+    reifier.tracing = route_tracing(context, route_id, def).map_err(|e| {
+        let mut route = def.clone();
+        route.id = Some(route_id.to_string());
+        CamelError::failed_to_create_route(
+            route_id,
+            def.source_location.as_deref(),
+            &route.to_string(),
+            e,
+        )
+    })?;
     reifier.delayer = route_delayer(context, def).map_err(|e| {
         let mut route = def.clone();
         route.id = Some(route_id.to_string());

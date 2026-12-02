@@ -52,6 +52,9 @@ pub struct RouteDefinition {
     /// The delay in millis at every step of the route (supports property placeholders; `0`
     /// disables the delayer of the context), `None` for the delayer of the context.
     pub delayer: Option<String>,
+    /// Whether to trace the route (`true` or `false`, supports property placeholders), `None`
+    /// for the tracing of the context.
+    pub trace: Option<String>,
     /// The intercept strategies of the route (Java `addInterceptStrategy`), in addition to
     /// those of the context.
     pub intercept_strategies: Vec<camel_api::spi::intercept_strategy::SharedInterceptStrategy>,
@@ -98,6 +101,7 @@ impl RouteDefinition {
             builder_intercept_send_to_endpoints: Vec::new(),
             route_policies: Vec::new(),
             delayer: None,
+            trace: None,
             intercept_strategies: Vec::new(),
         }
     }

@@ -22,7 +22,7 @@ use indexmap::IndexMap;
 use std::any::{Any, TypeId};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
 /// Creates a component for a uri scheme on first use.
 pub type ComponentFactory = Arc<dyn Fn() -> SharedComponent + Send + Sync>;
@@ -59,6 +59,10 @@ pub struct DefaultCamelContext {
     global_options: RwLock<HashMap<String, String>>,
     message_history: AtomicBool,
     delayer: RwLock<Option<u64>>,
+    tracing: AtomicBool,
+    tracing_standby: AtomicBool,
+    tracer: RwLock<camel_api::spi::tracer::SharedTracer>,
+    trace_advice_notifier: OnceLock<Arc<camel_api::spi::tracer::TraceAdviceEventNotifier>>,
     intercept_strategies: RwLock<Vec<camel_api::spi::intercept_strategy::SharedInterceptStrategy>>,
     use_breadcrumb: AtomicBool,
     plugins: RwLock<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
@@ -101,6 +105,10 @@ impl DefaultCamelContext {
             global_options: RwLock::new(HashMap::new()),
             message_history: AtomicBool::new(false),
             delayer: RwLock::new(None),
+            tracing: AtomicBool::new(false),
+            tracing_standby: AtomicBool::new(false),
+            tracer: RwLock::new(Arc::new(crate::tracer::DefaultTracer::new())),
+            trace_advice_notifier: OnceLock::new(),
             intercept_strategies: RwLock::new(Vec::new()),
             use_breadcrumb: AtomicBool::new(false),
             plugins: RwLock::new(HashMap::new()),
@@ -206,6 +214,35 @@ impl DefaultCamelContext {
     /// is set.
     pub fn set_delayer(&self, delay: Option<u64>) {
         *self.delayer.write().unwrap() = delay;
+    }
+
+    /// Sets whether tracing is enabled (Java `setTracing`): the steps of the routes created
+    /// after it is set are traced by the [`tracer`](CamelContext::tracer) (a route can override
+    /// it with `.tracing(..)`).
+    pub fn set_tracing(&self, tracing: bool) {
+        self.tracing.store(tracing, Ordering::Relaxed);
+    }
+
+    /// Sets whether to set tracing on standby (Java `setTracingStandby`): the routes are
+    /// created with tracing, the tracer being disabled until it is enabled.
+    pub fn set_tracing_standby(&self, standby: bool) {
+        self.tracing_standby.store(standby, Ordering::Relaxed);
+        let tracer = self.tracer.read().unwrap().clone();
+        tracer.set_standby(standby);
+        if standby {
+            tracer.set_enabled(false);
+        }
+    }
+
+    /// Sets the tracing pattern of the tracer (Java `setTracingPattern`): the node and route ids
+    /// to trace, separated by comma (such as `to*`).
+    pub fn set_tracing_pattern(&self, pattern: Option<&str>) {
+        self.tracer.read().unwrap().set_trace_pattern(pattern);
+    }
+
+    /// Sets the tracer (Java `setTracer`).
+    pub fn set_tracer(&self, tracer: camel_api::spi::tracer::SharedTracer) {
+        *self.tracer.write().unwrap() = tracer;
     }
 
     /// Adds an intercept strategy (Java `getCamelContextExtension().addInterceptStrategy`): it
@@ -889,6 +926,34 @@ impl CamelContext for DefaultCamelContext {
         &self,
     ) -> Vec<camel_api::spi::intercept_strategy::SharedInterceptStrategy> {
         self.intercept_strategies.read().unwrap().clone()
+    }
+
+    fn is_tracing(&self) -> bool {
+        self.tracing.load(Ordering::Relaxed)
+    }
+
+    fn is_tracing_standby(&self) -> bool {
+        self.tracing_standby.load(Ordering::Relaxed)
+    }
+
+    fn tracer(&self) -> Option<camel_api::spi::tracer::SharedTracer> {
+        Some(self.tracer.read().unwrap().clone())
+    }
+
+    fn trace_advice_notifier(
+        &self,
+    ) -> Option<Arc<camel_api::spi::tracer::TraceAdviceEventNotifier>> {
+        Some(
+            self.trace_advice_notifier
+                .get_or_init(|| {
+                    // use a single instance of this event notifier
+                    let notifier =
+                        Arc::new(camel_api::spi::tracer::TraceAdviceEventNotifier::default());
+                    self.add_event_notifier(notifier.clone());
+                    notifier
+                })
+                .clone(),
+        )
     }
 
     fn delayer(&self) -> Option<u64> {

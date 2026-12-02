@@ -1855,6 +1855,31 @@ impl RouteDsl {
         self
     }
 
+    /// Enables or disables tracing for this route (Java `trace(boolean)`).
+    pub fn trace(mut self, trace: bool) -> Self {
+        self.def.trace = Some(trace.to_string());
+        self
+    }
+
+    /// Enables or disables tracing for this route: `true` or `false`, the value can be a
+    /// property placeholder (Java `trace(String)`).
+    pub fn trace_text(mut self, trace: &str) -> Self {
+        self.def.trace = Some(trace.to_string());
+        self
+    }
+
+    /// Enable tracing for this route.
+    #[deprecated(since = "4.6.0", note = "use `trace(true)`")]
+    pub fn tracing(self) -> Self {
+        self.trace(true)
+    }
+
+    /// Disable tracing for this route.
+    #[deprecated(since = "4.6.0", note = "use `trace(false)`")]
+    pub fn no_tracing(self) -> Self {
+        self.trace(false)
+    }
+
     /// Disable delayer for this route.
     #[deprecated(since = "4.6.0", note = "use `delayer(0)`")]
     pub fn no_delayer(mut self) -> Self {
